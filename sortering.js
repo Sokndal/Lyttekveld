@@ -1,19 +1,39 @@
 async function visSanger() {
   const tabell = document.getElementById("liste");
   const status = document.getElementById("status");
-  if (!tabell ||!status) return;
+  const overskrift = document.getElementById("overskrift");
 
-  const bokstav = (new URLSearchParams(location.search).get("bokstav") || "A")
-    .trim().normalize("NFC").toLocaleUpperCase("nb-NO");
+  // Filen kan også lastes på sortering.htm uten å gjøre noe der.
+  if (!tabell ||!status ||!overskrift) return;
 
-  document.getElementById("overskrift").textContent = `Artister på ${bokstav}`;
+  const parametere = new URLSearchParams(window.location.search);
+  const bokstav = (parametere.get("bokstav") || "A")
+    .trim()
+    .normalize("NFC")
+    .toLocaleUpperCase("nb-NO");
+
+  const erTall = bokstav === "0";
+
+  tabell.hidden = true;
+
+  if (!/^[A-ZÆØÅ0]$/.test(bokstav)) {
+    status.textContent = "Velg en gyldig bokstav i bokstavmenyen.";
+    return;
+  }
+
+  overskrift.textContent = erTall
+    ? "Artister som begynner med tall"
+    : `Artister på ${bokstav}`;
 
   try {
     const svar = await fetch("./alfabetisk.htm");
-    if (!svar.ok) throw new Error("Kunne ikke hente alfabetisk.htm.");
+    if (!svar.ok) {
+      throw new Error("Kunne ikke hente alfabetisk.htm. Sjekk at filen ligger i samme mappe.");
+    }
 
     const data = await svar.arrayBuffer();
     let html;
+
     try {
       html = new TextDecoder("utf-8", { fatal: true }).decode(data);
     } catch {
@@ -24,37 +44,52 @@ async function visSanger() {
     const kilde = new DOMParser().parseFromString(html, "text/html");
     const tekst = celle => (celle?.textContent?? "").trim();
     const rader = Array.from(kilde.querySelectorAll("tr"));
-    const overskrift = rader.find(rad => {
-      const felt = Array.from(rad.cells, c => tekst(c).toLowerCase());
-      return felt.includes("artist") && felt.includes("song");
-    });
-    if (!overskrift) throw new Error("Fant ikke kolonnene Artist og Song i alfabetisk.htm.");
+    const kolonnenavn = rad =>
+      Array.from(rad.cells, celle => tekst(celle).toLowerCase());
 
-    const felt = Array.from(overskrift.cells, c => tekst(c).toLowerCase());
-    const artistKol = felt.indexOf("artist");
-    const sangKol = felt.indexOf("song");
-    const kildetabell = overskrift.closest("table");
+    const overskriftsrad = rader.find(rad => {
+      const navn = kolonnenavn(rad);
+      return navn.includes("artist") && navn.includes("song");
+    });
+
+    if (!overskriftsrad) {
+      throw new Error("Fant ikke kolonnene Artist og Song i alfabetisk.htm.");
+    }
+
+    const kolonner = kolonnenavn(overskriftsrad);
+    const artistKol = kolonner.indexOf("artist");
+    const sangKol = kolonner.indexOf("song");
+    const kildetabell = overskriftsrad.closest("table");
     const treff = document.createDocumentFragment();
     let antall = 0;
 
-    for (const rad of rader.slice(rader.indexOf(overskrift) + 1)) {
+    for (const rad of rader.slice(rader.indexOf(overskriftsrad) + 1)) {
       if (rad.closest("table")!== kildetabell) continue;
+
       const artist = tekst(rad.cells[artistKol]);
       const sang = tekst(rad.cells[sangKol]);
+      if (!artist ||!sang) continue;
+
       const navn = artist.normalize("NFC").toLocaleUpperCase("nb-NO");
-      if (!sang ||!navn.startsWith(bokstav)) continue;
+      const passer = erTall? /^[0-9]/.test(navn): navn.startsWith(bokstav);
+      if (!passer) continue;
 
       const nyRad = document.createElement("tr");
-      for (const verdi of [artist, sang]) {
-        nyRad.insertCell().textContent = verdi;
-      }
+      nyRad.insertCell().textContent = artist;
+      nyRad.insertCell().textContent = sang;
       treff.append(nyRad);
       antall++;
     }
 
-    tabell.tBodies[0].replaceChildren(treff);
+    const tabellkropp = tabell.tBodies[0] || tabell.createTBody();
+    tabellkropp.replaceChildren(treff);
     tabell.hidden = antall === 0;
-    status.textContent = antall? `${antall} sanger`: `Ingen sanger på ${bokstav}.`;
+
+    status.textContent = antall > 0
+      ? `${antall} ${antall === 1? "sang": "sanger"}`
+      : erTall
+        ? "Fant ingen artister som begynner med tall."
+        : `Fant ingen artister på ${bokstav}.`;
   } catch (feil) {
     status.textContent = feil.message;
   }
